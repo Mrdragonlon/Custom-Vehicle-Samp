@@ -23,6 +23,7 @@ Server-delivered custom vehicle and weapon models for SA-MP and **open.mp** serv
   - [Model folders and model.ini](#model-folders-and-modelini)
   - [Custom weapon models](#custom-weapon-models)
   - [Custom animations (IFP)](#custom-animations-ifp)
+  - [Custom player actions (dance IFP)](#custom-player-actions-dance-ifp)
   - [Download progress overlay and login flow](#download-progress-overlay-and-login-flow)
 - [API reference](#api-reference)
 - [Limits and assumptions](#limits-and-assumptions)
@@ -42,7 +43,7 @@ Server-delivered custom vehicle and weapon models for SA-MP and **open.mp** serv
 | Component | Output | Purpose |
 | --- | --- | --- |
 | Unified server binary (`server/main.cpp` + `server/cvs_core.hpp`) | `dist/cvs.dll` / `dist/cvs.so` | Works as both a **native open.mp component** (`components/`) and a **SA-MP / legacy plugin** (`plugins/`): streams models from disk via a bounded worker pool, enforces online-player auth, filters by open.mp `VirtualWorld`/`Interior`/radius, and handles GMX cleanly |
-| Client plugin (`client/main.cpp`) | `dist/vehskin.asi` | Waits for `OnPlayerConnect` (with non-CVS server backoff), renders an auto-localized (English / Chinese) D3D9 overlay, caches models, loads embedded COL2/COL3 collision safely for tanks/jets/helis/boats, swaps custom `.ifp` animations and locally replaces custom weapon models |
+| Client plugin (`client/main.cpp`) | `dist/vehskin.asi` | Waits for `OnPlayerConnect` (with non-CVS server backoff), renders an auto-localized (English / Chinese) D3D9 overlay, caches and preloads vehicle models for fast first spawn, loads embedded COL2/COL3 collision safely for tanks/jets/helis/boats, swaps custom `.ifp` animations and locally replaces custom weapon models |
 | Gamemode include (`example/cvs.inc`) | `cvs.inc` | Pawn API (compatible with both `<a_samp>` and `<open.mp>`) used to gate `OnPlayerConnect` before login, create/track custom vehicles, register custom weapon models, and fire `OnPlayerCVSDownloadFinish` |
 
 Key features:
@@ -51,11 +52,13 @@ Key features:
 - Custom weapon appearance for standard SA-MP weapon IDs (43 model-backed weapons, IDs 1-46 excluding unused 19-21). Weapon replacement is client-local, so players without `vehskin.asi` continue to see the stock weapon.
 - Built-in HTTP file server that shares the same port number as the game server, so no extra port is needed.
 - Download-once caching on the client, keyed by server address and port, with fast metadata verification (`.meta`) so returning players skip the download screen and go straight to login.
+- **Preloaded custom vehicles**: after cache verification and a 15-second settle period for the connection/login transition (while the game is in its playing state and the local player ped exists), all usable vehicle models are loaded on the game thread. A custom-base vehicle is also detected as soon as the game adds it (`CWorld::Add`), its `/vehicles` mapping is fetched immediately, and the model is swapped at the next pre-render boundary. The first spawn after preload therefore does not show the stock base vehicle while a large `.dff`/`.txd` is decoded; vehicles spawned before the settle period load on demand as before.
 - Modern client-side download table overlay (Direct3D9 + GDI+): clean dark rounded card with `TYPE`, `FILE`, `PROGRESS` (`0%`–`100%`), speed (`KB/s`), and overall progress bar — no intrusive `DIALOG_STYLE_TABLIST_HEADERS` dialog.
 - Built-in **Custom Models** panel (`F3` hotkey directly in `vehskin.asi` for all SA-MP versions): unlocks a free mouse cursor, supports mouse wheel / `Up`/`Down` scrolling, top-right `X` close button, and displays every registered custom model ID, file name, base ID, total size, and `READY`/`MISSING` status.
 - `OnPlayerConnect` synchronization: the download overlay appears only after `OnPlayerConnect` fires (not during the SA-MP loading screen), and server login/account systems can wait for `OnPlayerCVSDownloadFinish`.
 - Per-vehicle application, so custom and standard vehicles can coexist freely.
 - Custom animations: an optional `.ifp` file per model (GTA: SA `ANP3` format) replaces the rider animations of custom motorbikes.
+- Custom player actions: standalone player `.ifp` files can replace a stock `ApplyAnimation` trigger; five example dances are supported (IFP files are not included in the release package) — Maniac (`models/cvs_dance.ifp`, `/dance [playerid]`, `PED/TAP_HAND`), Qinghai Yao (`models/cvs_qinghaiyao.ifp`, `/qhy [playerid]`, `PED/IDLE_HBHB`), and `cvs_more_dances.pwn` with breakdance (`/bhr`, `PED/car_hookertalk`), See Tinh girl dance (`/seetinh`, `PED/IDLE_taxi`) and Levan Polkka leek dance (`/polkka`, `PED/gum_eat`). Clients without the plugin keep seeing the original stock animation.
 - Model folders: each model can live in its own `models/<id>/` folder described by a `model.ini` file, loaded in one call with `CVS_LoadModels`.
 - Per-model tuning in `model.ini`: headlight, taillight, and wheel/mudguard position offsets.
 - Pure Pawn API with a single include file, plus a ready-to-run example gamemode.
@@ -65,7 +68,7 @@ Key features:
 1. The gamemode registers each custom model, either with `CVS_AddModel` (custom ID, base vehicle ID and a pair of files in the server `models/` folder) or in bulk with `CVS_LoadModels`, which reads `models/<id>/model.ini` folders. An optional `.ifp` animation file is attached with `CVS_SetModelAnim` or the `IFP` key of `model.ini`.
 2. `CVS_Start` starts the HTTP file server on the game server's TCP port. The server exposes `/connect`, `/manifest`, `/vehicles`, `/files/<name>`, and `/progress`.
 3. When a player joins, `OnPlayerConnect` calls `CVS_StartPlayerDownload(playerid)` at the very top (before login/account systems). `vehskin.asi` polls `/connect` so nothing appears during the SA-MP loading screen; as soon as `OnPlayerConnect` signals ready, the client fetches `/manifest`, displays the modern download table overlay, downloads any missing or changed files (`.dff`, `.txd`, `.ifp`), and notifies `/progress` when done so `OnPlayerCVSDownloadFinish(playerid)` runs the login flow.
-4. Vehicles created with `CVS_CreateVehicle` are spawned using the base vehicle ID. The plugin keeps track of their custom model and position, and the client swaps in the custom model for those vehicles only. If the model has an `.ifp`, the client also swaps in the custom rider animations while the player is on, or next to, that vehicle.
+4. Vehicles created with `CVS_CreateVehicle` are spawned using the base vehicle ID. The plugin keeps track of their custom model and position, and the client swaps in the custom model for those vehicles only. Once the cache is verified and the connection/login transition has settled (15 seconds, playing state and local player ped present), the client preloads the registered vehicle models; vehicles spawned earlier load on demand. When a custom-base vehicle enters the world, a `CWorld::Add` hook wakes the `/vehicles` poll immediately and a `CWorld::Process` hook binds the preloaded model before the next scene render; the regular 350 ms poll and `EndScene` pass remain as fallbacks. Collision is finalized at bind time, after the stock base collision has streamed. If the model has an `.ifp`, the client also swaps in the custom rider animations while the player is on, or next to, that vehicle.
 5. Weapon models are registered with `CVS_AddWeaponModel` or `CVS_LoadModels` (`Type=Weapon`). They are downloaded through the same `/manifest` + `/files/` cache as vehicle models. On plugin clients the local `CWeaponModelInfo` for the base weapon is replaced with the MOD clump; the server never changes weapon IDs, so clients without the plugin still render the stock weapon.
 
 ## Repository structure
@@ -84,10 +87,13 @@ CustomVehicle/
 |   `-- weapon_models.hpp   Official SA-MP weapon ID -> GTA weapon model ID mapping (shared by server and client)
 |-- example/
 |   |-- cvs.inc             Pawn include (supports both <a_samp> and <open.mp>)
+|   |-- cvs_dance.pwn       `/dance [playerid]` example filterscript for the dance IFP
+|   |-- cvs_qinghaiyao.pwn  `/qhy [playerid]` example filterscript for the Qinghai Yao dance IFP
+|   |-- cvs_more_dances.pwn  `/bhr`, `/seetinh`, `/polkka` example filterscript for breakdance, See Tinh and Levan Polkka
 |   |-- example.pwn         Example gamemode for SA-MP (zcmd)
 |   `-- example_omp.pwn     Example gamemode for open.mp (<open.mp>)
 |-- docs/                   Images used by this README
-|-- models/                 Place your .dff, .txd and .ifp files here (ignored by Git)
+|-- models/                 Place your .dff, .txd and .ifp files here (custom assets are not included in release packages)
 |-- dist/                   Build output (ignored by Git)
 |-- CMakeLists.txt          CMake build for open.mp component, SA-MP plugin & client ASI
 |-- build-omp-windows.ps1   Builds open.mp component (and optional SA-MP/client) on Windows (MSVC)
@@ -297,6 +303,11 @@ A `.so` build of the server plugin is released for SA-MP Linux servers. It is st
 
 Cached files (`.dff`, `.txd` and `.ifp`) are stored in `Documents\GTA San Andreas User Files\SAMP\cvs_cache\`, in one sub-folder per server address and port. A file is downloaded again only when its size or checksum differs from the server's.
 
+Client cache flags (create an empty file in the server's `cvs_cache\<host>_<port>\` folder):
+
+- `disable_preload.txt` — load vehicle models on demand instead of preloading them all after the settle period. Use this if a very large model pack causes excessive memory use or startup stutter.
+- `disable_spawn_hook.txt` — disable the `CWorld::Add`/`CWorld::Process` fast path and fall back to the regular `/vehicles` polling and `EndScene` pass. The other client hooks are unchanged.
+
 ## Usage
 
 Register models and start the file server in `OnGameModeInit`, then create vehicles with `CVS_CreateVehicle`:
@@ -448,6 +459,94 @@ Requirements and behaviour:
 - The custom animations replace the rider animations of the bike groups (`bike*` and `choppa`) via `CAnimBlendStaticAssociation::Init`, preserving the original sequence arrays when restored. They are active while the player is on a custom vehicle that has an `.ifp`, or standing within about 4 metres of one (for mounting/dismounting), and the default animations are restored afterwards.
 - The `.ifp` is downloaded and cached like the `.dff` and `.txd`.
 
+### Custom player actions (dance IFP)
+
+Besides vehicle rider animations, a server can download a standalone player animation and use it to replace a stock `ApplyAnimation` trigger. Five example dances are supported (IFP files are not included in the release package):
+
+- `models/cvs_dance.ifp` — "Maniac" by J16D, mapped onto the stock `PED/TAP_HAND` trigger; filterscript `example/cvs_dance.pwn` provides `/dance [playerid]`.
+- `models/cvs_qinghaiyao.ifp` — a 1050-frame (34.97 s) Qinghai Yao dance retargeted from the GTA V/Online "qhy" YCD (老宅, <https://mod.3dmgame.com/mod/207108>) onto the stock `PED/IDLE_HBHB` trigger; filterscript `example/cvs_qinghaiyao.pwn` provides `/qhy [playerid]` (alias `/qinghaiyao`). See the Qinghai Yao subsection below.
+- `models/cvs_breakdance.ifp` — 37.43 s breakdance extracted from the `WEAPON_crouch` clip of the mobile breakdance `ped.ifp` (maicol818 gamerpro / Bardash_Yankee); stock `PED/car_hookertalk`; filterscript `example/cvs_more_dances.pwn` provides `/bhr [playerid]` (alias `/breakdance`).
+- `models/cvs_seetinh.ifp` — See Tinh ("少女舞") by J16D, 30.23 s; stock `PED/IDLE_taxi`; `/seetinh [playerid]` (alias `/shaonv`).
+- `models/cvs_polkka.ifp` — Ievan Polkka / Levan Polkka ("甩葱舞") from A74's `A74_Anims_Cleo`, 151.30 s; stock `PED/gum_eat`; `/polkka [playerid]` (alias `/cong`).
+
+Register the mapping before players connect, then use the stock animation from a command:
+
+```pawn
+public OnFilterScriptInit()
+{
+    CVS_AddPlayerAnim("cvs_dance.ifp", "PED", "TAP_HAND");
+}
+
+public OnPlayerCommandText(playerid, cmdtext[])
+{
+    if (strcmp(cmdtext, "/dance", true) == 0)
+    {
+        // Non-plugin clients see this original animation.
+        ApplyAnimation(playerid, "PED", "TAP_HAND", 4.0, 1, 0, 0, 0, 0, 1);
+        return 1;
+    }
+    return 0;
+}
+```
+
+`example/cvs_dance.pwn` is a ready-to-compile filterscript with `/dance [playerid]`, `/cvsdance [playerid]`, and the registration above:
+
+1. Copy `models/cvs_dance.ifp` to the server's `models/` folder.
+2. Compile `example/cvs_dance.pwn` and place the `.amx` in `filterscripts/`.
+3. Add `cvs_dance` to the `filterscripts` line in `server.cfg`.
+
+How it behaves:
+
+- The server only calls the stock `ApplyAnimation("PED", "TAP_HAND", ...)` for the chosen player. Players without `vehskin.asi` see the normal original animation.
+- Plugin clients download `cvs_dance.ifp` through the same `/manifest` and cache as vehicle models (manifest entry `A|...`). In memory, the client renames the IFP's first animation to the trigger animation name, loads it as an ANP3 block, and redirects the matching hierarchy in `CAnimManager::BlendAnimation`. This is global per client, so both the target and other plugin-visible players show the custom dance.
+- `PED/TAP_HAND` is used because it is a rare, always-loaded ped animation that works on SA-MP 0.3.DL-R1. `DANCING/dance_loop` is not usable as the trigger there (the `dancing` block has no loaded association group and the call leaves the player in `IDLE_STANCE`), so do not use it as the fallback.
+- Each registration maps one stock trigger to one IFP. Use a different stock trigger for another custom action.
+- The client only needs the new `vehskin.asi`; the server needs the updated CVS plugin and a restart to load the new native and manifest entry.
+- The example `/dance [playerid]` command has no permission check. Add your own admin/RCON check before deploying it on a public server.
+
+#### Qinghai Yao (`cvs_qinghaiyao.ifp`)
+
+`example/cvs_qinghaiyao.pwn` registers the second dance and exposes `/qhy [playerid]` (alias `/qinghaiyao`). The server calls the stock `PED/IDLE_HBHB` animation, which the plugin client redirects to `cvs_qinghaiyao.ifp`; clients without `vehskin.asi` see the stock animation.
+
+1. Copy `models/cvs_qinghaiyao.ifp` to the server's `models/` folder.
+2. Compile `example/cvs_qinghaiyao.pwn` (with `cvs.inc` and `a_samp.inc` on the include path) and place `cvs_qinghaiyao.amx` in `filterscripts/`.
+3. Add `cvs_qinghaiyao` to the `filterscripts` line in `server.cfg`.
+
+The example IFP contains one ANP3 animation, `"QinghaiYao"` (29 SA HAnim objects, 1050 frames at 30 fps, root type `ROOT`). It was retargeted from the 1050-frame GTA V/Online `qhy` clip by 老宅 (<https://mod.3dmgame.com/mod/207108>; the 3DM page says “禁止倒卖！国人自己游玩即可”, so keep the credit and do not sell it). `models/cvs_qinghaiyao_SOURCE.txt` records the source and retarget details.
+
+Retarget notes for this conversion:
+
+- The SA skeleton hierarchy came from `male01.dff`: **clavicles are children of `Neck`**, not `Spine1` (a wrong parent here rotates the whole arm chain and pushes hands behind the body).
+- Torso/legs use the `IDLE_stance` world orientations as the neutral reference; arms use a shortest-arc **direction** retarget because GTA V's rest pose is a T-pose while SA's idle has arms down.
+- The source leans forward heavily (up to ~44°) and squats deeply. Final pass slerps spine/neck/head 45% and the leg chain 35% back toward `IDLE_stance`, and keeps the idle root height (GTA V's downward root drift is dropped), so the ped stays upright and about 96% of its idle height.
+- The stock trigger is `PED/IDLE_HBHB`. Both `CVS_DANCE_*` and `CVS_QHY_*` constants plus `CVS_AddDanceAnim()` / `CVS_AddQinghaiyaoAnim()` helpers are in `example/cvs.inc`.
+- `/qhy` has no permission check either; add an admin check for public servers.
+
+#### More example dances: breakdance, See Tinh, Levan Polkka
+
+`example/cvs_more_dances.pwn` registers the remaining three dances and exposes:
+
+| Command | Alias | Dance | IFP | Stock trigger (fallback) |
+|---|---|---|---|---|
+| `/bhr [playerid]` | `/breakdance` | 霹雳舞 breakdance | `models/cvs_breakdance.ifp` | `PED/car_hookertalk` |
+| `/seetinh [playerid]` | `/shaonv` | 少女舞 See Tinh | `models/cvs_seetinh.ifp` | `PED/IDLE_taxi` |
+| `/polkka [playerid]` | `/cong` | 甩葱舞 Ievan Polkka | `models/cvs_polkka.ifp` | `PED/gum_eat` |
+
+Install:
+
+1. Copy `cvs_breakdance.ifp`, `cvs_seetinh.ifp` and `cvs_polkka.ifp` to the server's `models/` folder.
+2. Compile `example/cvs_more_dances.pwn` and place `cvs_more_dances.amx` in `filterscripts/`.
+3. Add `cvs_more_dances` to the `filterscripts` line in `server.cfg`.
+4. Restart the server with the updated CVS plugin (clients need `vehskin.asi`; no client change was needed for these clips).
+
+The three example IFPs are already native SA ANP3 clips; only object names were normalized to the SA ped skeleton names (e.g. `Spine 1` → `Spine`, `Normal` → `Root`). Rotations, key times, frame types and root translation are preserved. Each contains one animation:
+
+- **Breakdance** — extracted from `1601731120_ped(1).zip` → `ped.ifp`, clip `WEAPON_crouch` (37.43 s, 22 bones, 1124 root keys / 1150 child keys). The source readme credits PC: maicol818 gamerpro, Android: Bardash_Yankee. The other altered clips in that `ped.ifp` (KO/KD/FALL/BIKE/CAR rollouts) were not imported. Root travel is kept; the dancer moves around as in the source. See `models/cvs_breakdance_SOURCE.txt`.
+- **See Tinh ("少女舞")** — extracted from `1682675091_Dance_See_Tinh_J16D(1).zip` → `gta3.img/dancest.ifp`, clip `DANCE_SeeTinh` (30.23 s, 24 bones). Author J16D; original video <https://youtu.be/76ZjSzyARLU>. Only the IFP is used; the original CLEO script and `SeeTinh.mp3` are not bundled. See `models/cvs_seetinh_SOURCE.txt`.
+- **Levan Polkka ("甩葱舞")** — extracted from `1685475360_A74_Levan_Polkka(1).rar` → `goggles.ifp`, clip `A74_Levan_Polkka` (151.30 s, 27 bones, 4540 keys). Pack `A74_Anims_Cleo` (A74), original cheat `POLKK`; only the animation is used — no MP3, CLEO script or goggles/leek prop model is included. It is long, so the command plays it with `loop=1`; the other clips `A74_WORLDISMINE` and `goggles_put_on` were not imported. See `models/cvs_polkka_SOURCE.txt`.
+
+`CVS_BHR_*` / `CVS_SEETINH_*` / `CVS_POLKKA_*` constants and `CVS_AddBreakdanceAnim()` / `CVS_AddSeeTinhAnim()` / `CVS_AddPolkkaAnim()` helpers are in `example/cvs.inc`. None of these commands has a permission check; add an admin/RCON check for public use.
+
 ### Download progress overlay and login flow
 
 When a player connects, the client renders a modern ImGui-style download table overlay directly in-game (showing `TYPE`, `FILE`, `PROGRESS` `0%`–`100%`, download speed in `KB/s`, and an overall progress bar). `DIALOG_STYLE_TABLIST_HEADERS` is no longer shown.
@@ -502,6 +601,7 @@ Compile it with `pawno` after placing `zcmd.inc` and `cvs.inc` in `pawno/include
 | `CVS_AddModel(customid, baseid, const dff[], const txd[])` | Registers a custom model. Returns 1 on success and 0 on failure. Call before `CVS_Start` |
 | `CVS_AddWeaponModel(customid, weaponid, const dff[], const txd[])` | Registers a custom weapon model for a SA-MP weapon ID (1-46, excluding 19-21). Returns 1 on success and 0 on failure. One custom model per base weapon |
 | `CVS_SetModelAnim(customid, const ifp[])` | Attaches an `.ifp` animation file from `models/` to a registered model. Returns 1 on success and 0 on failure |
+| `CVS_AddPlayerAnim(const ifp[], const group[], const anim[])` | Registers a standalone player animation IFP mapped onto a stock `ApplyAnimation` group/name (for example `PED` / `TAP_HAND`). Returns the animation id (1+) on success and 0 on failure. Call before players connect |
 | `CVS_LoadModels()` | Registers every `models/<id>/model.ini` folder (vehicle and weapon models). Returns the number of models loaded. Call before `CVS_Start` |
 | `CVS_Start()` | Starts the HTTP file server on the game port and the position/completion sync timer |
 | `CVS_StartPlayerDownload(playerid)` | Signals the client to begin checking/downloading models on `OnPlayerConnect` (call at the top of `OnPlayerConnect` before login) |
@@ -532,7 +632,7 @@ Lower-level natives (`CVS_Init`, `CVS_SetVehicle`, `CVS_UpdateVehicle`, `CVS_Cle
 | Base vehicle ID range | 400 to 611 |
 | Base weapon ID range | 1 to 46, excluding unused 19 to 21 (43 model-backed weapons; 0/unarmed has no model) |
 | Vehicle ID range handled by the plugin | 1 to 2000 |
-| Animation file format | GTA: San Andreas `ANP3` `.ifp` (rider animations of bikes) |
+| Animation file format | GTA: San Andreas `ANP3` `.ifp` (bike rider animations via `CVS_SetModelAnim`, or standalone player actions via `CVS_AddPlayerAnim`) |
 | File names | Plain names without paths, unique across all models |
 | Weapon model registration | At most one custom model per base weapon ID; weapon model replacement is client-local and applies to all weapons of that base ID on plugin clients |
 | Supported platform | Server: Windows and Linux (beta). Client: Windows |
@@ -550,10 +650,13 @@ A registration is rejected, and a message is written to the server log, when the
 | Symptom | Likely cause and fix |
 | --- | --- |
 | Custom vehicle appears as the base model | The client plugin is not loaded. Check that `vehskin.asi` is in the GTA folder and that an ASI loader is installed |
+| First spawn briefly shows the stock model | Make sure the current `vehskin.asi` is installed and `disable_preload.txt` is not present. Preloading starts 15 seconds after cache verification to stay clear of the initial login transition; a vehicle spawned before that is loaded on demand. In `vehskin.log`, `PreloadVehicles: gameplay stable ... starting preload` and `PreloadVehicles: finished` should appear before later `Apply model ...` lines. The first time a base model is used, the bind may wait a few frames for that base's stock collision to stream; subsequent spawns of the same base do not wait |
 | Download overlay appears during the loading screen, or login dialog never appears | Ensure `CVS_StartPlayerDownload(playerid)` is called at the top of `OnPlayerConnect`, `CVS_ClearPlayerDownload(playerid)` is called in `OnPlayerDisconnect`, and your login query starts in `OnPlayerCVSDownloadFinish(playerid)` |
 | `Model ... skipped, file not found in models/` in the server log | The `.dff` or `.txd` is missing, or the folder is not next to the server executable |
 | Custom animations do not play | The `.ifp` is not in `ANP3` format, or its animation names do not match the standard bike animations. Check `vehskin.log` for `ifp ... invalid or not ANP3` |
 | `Anim ... skipped, file not found in models/` in the server log | The `.ifp` passed to `CVS_SetModelAnim` is missing from `models/` |
+| `/dance` or `/qhy` does nothing and players stay in their normal idle pose | This is what happens when `DANCING/dance_loop` is used on SA-MP 0.3.DL-R1: the `dancing` block has no loaded association group. Use the example `PED/TAP_HAND` (`CVS_DANCE_GROUP` / `CVS_DANCE_ANIM`) or `PED/IDLE_HBHB` (`CVS_QHY_GROUP` / `CVS_QHY_ANIM`) triggers instead, and confirm `CVS_AddPlayerAnim` returned an id in the server log |
+| Custom dance does not appear even though the player performs the fallback animation | Check `vehskin.log` for `PlayerAnim(1): loaded ... redirect active`. If the line is missing, ensure the `.ifp` was downloaded (manifest `A|...` entry), the updated server plugin is loaded, and the client is the new `vehskin.asi`. Non-plugin clients intentionally keep showing the stock trigger animation (`TAP_HAND`, `IDLE_HBHB`, `car_hookertalk`, `IDLE_taxi` or `gum_eat`). Check the registration id and IFP size in the server log (Maniac 1 / Qinghai Yao 2 / breakdance 3 / See Tinh 4 / Polkka 5 in a full five-dance install) |
 | `Model ... skipped, file not found in models/<id>` in the server log | The `.dff` or `.txd` named in `model.ini` is not in that model's folder (check exact casing on Linux) |
 | `CVS_LoadModels` returns 0 | Folders must be named with the custom ID (20001 to 30000) and contain a valid `model.ini` |
 | Wrong file shown for a model | Two models use the same file name. Give every `.dff`, `.txd` and `.ifp` a unique name |
@@ -580,6 +683,16 @@ If you hit an error, please open an issue at <https://github.com/Mrdragonlon/Cus
 ## Acknowledgements
 
 The `server/sdk/` folder contains the SA-MP plugin SDK, copyright SA-MP Team, and the Pawn abstract machine headers it depends on. These files remain under their original terms.
+
+The `models/cvs_dance.ifp` example ("Maniac") comes from **Dance Loader by J16D** (<https://github.com/jayd00/GTA-SA-Dance-Loader-CLEO-Redux>, also present in the user's `Desktop\动作\modloader\Dance Loader by J16D` folder), author J16D. That project is released for the GTA San Andreas modding community with proper credits. See `models/cvs_dance_SOURCE.txt` for details.
+
+The `models/cvs_qinghaiyao.ifp` example is retargeted for SA from the free GTA V/Online **青海摇 1050帧动作** YCD by **老宅** (<https://mod.3dmgame.com/mod/207108>). The author asks that it not be resold and is for Chinese players' own use; keep the credit and do not sell it. See `models/cvs_qinghaiyao_SOURCE.txt` for the source, retarget approach and the reference video used only for visual QA.
+
+The breakdance animation in `models/cvs_breakdance.ifp` comes from the bundle `1601731120_ped(1).zip` (`ped.ifp`, clip `WEAPON_crouch`); its `Readme.txt` credits PC: **maicol818 gamerpro**, Android: **Bardash_Yankee**. Only the main breakdance clip was extracted. See `models/cvs_breakdance_SOURCE.txt`.
+
+The See Tinh ("少女舞") animation in `models/cvs_seetinh.ifp` is by **J16D** (`Dance_See_Tinh_J16D`, clip `DANCE_SeeTinh`; <https://youtu.be/76ZjSzyARLU>, <https://sites.google.com/view/j16d>). Only the IFP clip is used; the original CLEO script and music are not. See `models/cvs_seetinh_SOURCE.txt`.
+
+The Levan Polkka ("甩葱舞") animation in `models/cvs_polkka.ifp` is from the `A74_Anims_Cleo` pack by **A74** (`A74_Levan_Polkka`; Discord <https://discord.gg/xby3nc6QhN>). Only the IFP clip is used; the original music, CLEO script and prop assets are not. See `models/cvs_polkka_SOURCE.txt`.
 
 ## Credits
 

@@ -15,11 +15,67 @@ native CVS_SetVehicle(vehicleid, customid);
 native CVS_UpdateVehicle(vehicleid, Float:x, Float:y, Float:z);
 native CVS_ClearVehicle(vehicleid);
 native CVS_SetModelAnim(customid, const ifp[]);
+native CVS_AddPlayerAnim(const ifp[], const group[], const anim[]);
 native CVS_LoadModels();
 native CVS_GetDownloadDialog(const playerName[], caption[], capLen, body[], bodyLen);
 native CVS_BeginDownload(const playerName[]);
 native CVS_EndDownload(const playerName[]);
 native CVS_ToggleModelsPanel(const playerName[]);
+
+// Stock animation used as the fallback and the trigger for the bundled dance IFP.
+// PED/TAP_HAND is a rarely used ped animation whose block is always loaded, so
+// ApplyAnimation behaves identically on every client (DANCING/dance_loop is not
+// usable on SA-MP 0.3.DL-R1 clients without an assoc group).
+#define CVS_DANCE_IFP   "cvs_dance.ifp"
+#define CVS_DANCE_GROUP "PED"
+#define CVS_DANCE_ANIM  "TAP_HAND"
+
+stock CVS_AddDanceAnim(const ifp[])
+{
+    return CVS_AddPlayerAnim(ifp, CVS_DANCE_GROUP, CVS_DANCE_ANIM);
+}
+
+// Bundled Qinghai Yao dance IFP (1050 frames, GTA V "qhy" retargeted to SA).
+// IDLE_HBHB is another rare, always-loaded PED animation used as the stock trigger.
+#define CVS_QHY_IFP     "cvs_qinghaiyao.ifp"
+#define CVS_QHY_GROUP   "PED"
+#define CVS_QHY_ANIM    "IDLE_HBHB"
+
+stock CVS_AddQinghaiyaoAnim(const ifp[])
+{
+    return CVS_AddPlayerAnim(ifp, CVS_QHY_GROUP, CVS_QHY_ANIM);
+}
+
+// Bundled breakdance IFP (from ped.ifp WEAPON_crouch, 37.43 s).
+// car_hookertalk is a rare, always-loaded PED animation used as the trigger.
+#define CVS_BHR_IFP     "cvs_breakdance.ifp"
+#define CVS_BHR_GROUP   "PED"
+#define CVS_BHR_ANIM    "car_hookertalk"
+
+stock CVS_AddBreakdanceAnim(const ifp[])
+{
+    return CVS_AddPlayerAnim(ifp, CVS_BHR_GROUP, CVS_BHR_ANIM);
+}
+
+// Bundled See Tinh ("少女舞") IFP by J16D (453 frames, 30.23 s).
+#define CVS_SEETINH_IFP   "cvs_seetinh.ifp"
+#define CVS_SEETINH_GROUP "PED"
+#define CVS_SEETINH_ANIM  "IDLE_taxi"
+
+stock CVS_AddSeeTinhAnim(const ifp[])
+{
+    return CVS_AddPlayerAnim(ifp, CVS_SEETINH_GROUP, CVS_SEETINH_ANIM);
+}
+
+// Bundled Ievan Polkka ("甩葱舞") IFP by A74 (4540 frames, 151.30 s).
+#define CVS_POLKKA_IFP   "cvs_polkka.ifp"
+#define CVS_POLKKA_GROUP "PED"
+#define CVS_POLKKA_ANIM  "gum_eat"
+
+stock CVS_AddPolkkaAnim(const ifp[])
+{
+    return CVS_AddPlayerAnim(ifp, CVS_POLKKA_GROUP, CVS_POLKKA_ANIM);
+}
 
 #define CVS_SYNC_INTERVAL 300
 #if !defined CVS_DIALOG_ID
