@@ -1,1 +1,2 @@
-5f60edc2b24688d50b142fbd0d9160e7dbbdd5e4a86cf0f2ee5af98cabfc15bd  Custom-Vehicle-Samp-openmp-release.zip
+2b097533871d2a1fba7e274ac34801bf0d8a30952c2766ddeb24312195d25911  Custom-Vehicle-Samp-openmp-release-2027-01-01.zip
+905ea77a2bb2629f982f65af1ce0234ee6ce677ed3ce3b9ce55386dccae71b20  Custom-Vehicle-Samp-client-zhCN-2027-01-01.zip
