@@ -6,7 +6,9 @@ Server-delivered custom vehicle and weapon models for SA-MP and **open.mp** serv
 >
 > Custom Vehicle Skin（CVS）原由 **derrick0930** 开发并开源，原 CVS 作者源码仓库：[derrick0930/Custom-Vehicle-Samp](https://github.com/derrick0930/Custom-Vehicle-Samp)。
 > 本项目现已由**国内作者 Mrdragonlon** 接手维护与发布，新的项目地址：[Mrdragonlon/Custom-Vehicle-Samp](https://github.com/Mrdragonlon/Custom-Vehicle-Samp)。
-> 共同创作者：**a2664955622**（[GitHub 主页](https://github.com/a2664955622)）。最新更新说明见 [RELEASE_REPORT.md](RELEASE_REPORT.md)，发布包见 [Releases](https://github.com/Mrdragonlon/Custom-Vehicle-Samp/releases) 或直接下载 [Custom-Vehicle-Samp-openmp-release.zip](https://github.com/Mrdragonlon/Custom-Vehicle-Samp/raw/main/release/Custom-Vehicle-Samp-openmp-release.zip)。
+> 共同创作者：**a2664955622**（[GitHub 主页](https://github.com/a2664955622)）。
+>
+> 2027-01-01 用户版下载：[完整用户版 Custom-Vehicle-Samp-openmp-release-2027-01-01.zip](https://github.com/Mrdragonlon/Custom-Vehicle-Samp/releases/download/v2027.01.01/Custom-Vehicle-Samp-openmp-release-2027-01-01.zip)；只装客户端：[Custom-Vehicle-Samp-client-zhCN-2027-01-01.zip](https://github.com/Mrdragonlon/Custom-Vehicle-Samp/releases/download/v2027.01.01/Custom-Vehicle-Samp-client-zhCN-2027-01-01.zip)（`vehskin.asi` + 使用说明，**不含 IFP**）。最新更新说明见 [RELEASE_REPORT.md](RELEASE_REPORT.md)，发布包见 [Releases](https://github.com/Mrdragonlon/Custom-Vehicle-Samp/releases) 或直接下载 [Custom-Vehicle-Samp-openmp-release.zip](https://github.com/Mrdragonlon/Custom-Vehicle-Samp/raw/main/release/Custom-Vehicle-Samp-openmp-release.zip)。
 >
 > **Maintenance notice**: This CVS project was originally created by derrick0930 at https://github.com/derrick0930/Custom-Vehicle-Samp. It is now maintained and released by Chinese developer Mrdragonlon at https://github.com/Mrdragonlon/Custom-Vehicle-Samp. Co-creator: a2664955622 (https://github.com/a2664955622).
 
