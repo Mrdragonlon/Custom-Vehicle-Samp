@@ -43,7 +43,7 @@ Server-delivered custom vehicle and weapon models for SA-MP and **open.mp** serv
 | Component | Output | Purpose |
 | --- | --- | --- |
 | Unified server binary (`server/main.cpp` + `server/cvs_core.hpp`) | `dist/cvs.dll` / `dist/cvs.so` | Works as both a **native open.mp component** (`components/`) and a **SA-MP / legacy plugin** (`plugins/`): streams models from disk via a bounded worker pool, enforces online-player auth, filters by open.mp `VirtualWorld`/`Interior`/radius, and handles GMX cleanly |
-| Client plugin (`client/main.cpp`) | `dist/vehskin.asi` | Waits for `OnPlayerConnect` (with non-CVS server backoff), renders an auto-localized (English / Chinese) D3D9 overlay, caches and preloads vehicle models for fast first spawn, loads embedded COL2/COL3 collision safely for tanks/jets/helis/boats, swaps custom `.ifp` animations and locally replaces custom weapon models |
+| Client plugin (`client/main.cpp`) | `dist/vehskin.asi` | Waits for `OnPlayerConnect` (with non-CVS server backoff), renders an auto-localized (English / Chinese) D3D9 overlay, caches and verifies vehicle models, hides the stock vehicle until the custom model is bound, and optionally preloads models, loads embedded COL2/COL3 collision safely for tanks/jets/helis/boats, swaps custom `.ifp` animations and locally replaces custom weapon models |
 | Gamemode include (`example/cvs.inc`) | `cvs.inc` | Pawn API (compatible with both `<a_samp>` and `<open.mp>`) used to gate `OnPlayerConnect` before login, create/track custom vehicles, register custom weapon models, and fire `OnPlayerCVSDownloadFinish` |
 
 Key features:
@@ -51,8 +51,8 @@ Key features:
 - Custom vehicle appearance with the handling and physics of a standard base vehicle (model IDs 400 to 611).
 - Custom weapon appearance for standard SA-MP weapon IDs (43 model-backed weapons, IDs 1-46 excluding unused 19-21). Weapon replacement is client-local, so players without `vehskin.asi` continue to see the stock weapon.
 - Built-in HTTP file server that shares the same port number as the game server, so no extra port is needed.
-- Download-once caching on the client, keyed by server address and port, with fast metadata verification (`.meta`) so returning players skip the download screen and go straight to login.
-- **Preloaded custom vehicles**: after cache verification and a 15-second settle period for the connection/login transition (while the game is in its playing state and the local player ped exists), all usable vehicle models are loaded on the game thread. A custom-base vehicle is also detected as soon as the game adds it (`CWorld::Add`), its `/vehicles` mapping is fetched immediately, and the model is swapped at the next pre-render boundary. The first spawn after preload therefore does not show the stock base vehicle while a large `.dff`/`.txd` is decoded; vehicles spawned before the settle period load on demand as before.
+- Download-once caching on the client, keyed by server address and port. Every cached file is CRC-verified against the server manifest on each connect; stale or damaged files are re-downloaded and replaced atomically (no manual cache deletion needed). `.meta` files are informational only.
+- **Stock-model hiding and on-demand binding**: a custom-base vehicle is detected as soon as the game adds it (`CWorld::Add`), its `/vehicles` mapping is fetched immediately, the stock model is render-hidden until the custom model is bound, and the swap happens at the next pre-render boundary. Per-model preloading is **opt-in** and disabled by default for join-time stability; create `enable_preload.txt` in the server cache folder to preload all models after a 30-second settle period. On-demand loading is always active.
 - Modern client-side download table overlay (Direct3D9 + GDI+): clean dark rounded card with `TYPE`, `FILE`, `PROGRESS` (`0%`–`100%`), speed (`KB/s`), and overall progress bar — no intrusive `DIALOG_STYLE_TABLIST_HEADERS` dialog.
 - Built-in **Custom Models** panel (`F3` hotkey directly in `vehskin.asi` for all SA-MP versions): unlocks a free mouse cursor, supports mouse wheel / `Up`/`Down` scrolling, top-right `X` close button, and displays every registered custom model ID, file name, base ID, total size, and `READY`/`MISSING` status.
 - `OnPlayerConnect` synchronization: the download overlay appears only after `OnPlayerConnect` fires (not during the SA-MP loading screen), and server login/account systems can wait for `OnPlayerCVSDownloadFinish`.
@@ -301,11 +301,12 @@ A `.so` build of the server plugin is released for SA-MP Linux servers. It is st
 2. Make sure an ASI loader is installed.
 3. Connect through the SA-MP launcher. The client reads the server address and port from the launcher arguments, so connecting through unusual methods that skip them is not supported.
 
-Cached files (`.dff`, `.txd` and `.ifp`) are stored in `Documents\GTA San Andreas User Files\SAMP\cvs_cache\`, in one sub-folder per server address and port. A file is downloaded again only when its size or checksum differs from the server's.
+Cached files (`.dff`, `.txd` and `.ifp`) are stored in `Documents\GTA San Andreas User Files\SAMP\cvs_cache\`, in one sub-folder per server address and port. Every cached file is fully CRC-verified against the server manifest on each connect; stale or damaged files are re-downloaded automatically and replaced atomically. You no longer need to delete the cache folder to repair a bad model.
 
 Client cache flags (create an empty file in the server's `cvs_cache\<host>_<port>\` folder):
 
-- `disable_preload.txt` — load vehicle models on demand instead of preloading them all after the settle period. Use this if a very large model pack causes excessive memory use or startup stutter.
+- `enable_preload.txt` — opt in to loading all vehicle models after a 30-second settle period. Preloading is off by default because it could coincide with login/teleport traffic and crash inside `CPed::ProcessEntityCollision`; on-demand loading is always active.
+- `disable_preload.txt` — force-disable preloading even if `enable_preload.txt` exists.
 - `disable_spawn_hook.txt` — disable the `CWorld::Add`/`CWorld::Process` fast path and fall back to the regular `/vehicles` polling and `EndScene` pass. The other client hooks are unchanged.
 
 ## Usage
@@ -650,7 +651,8 @@ A registration is rejected, and a message is written to the server log, when the
 | Symptom | Likely cause and fix |
 | --- | --- |
 | Custom vehicle appears as the base model | The client plugin is not loaded. Check that `vehskin.asi` is in the GTA folder and that an ASI loader is installed |
-| First spawn briefly shows the stock model | Make sure the current `vehskin.asi` is installed and `disable_preload.txt` is not present. Preloading starts 15 seconds after cache verification to stay clear of the initial login transition; a vehicle spawned before that is loaded on demand. In `vehskin.log`, `PreloadVehicles: gameplay stable ... starting preload` and `PreloadVehicles: finished` should appear before later `Apply model ...` lines. The first time a base model is used, the bind may wait a few frames for that base's stock collision to stream; subsequent spawns of the same base do not wait |
+| First spawn briefly shows the stock model | Make sure the current `vehskin.asi` is installed. On-demand binding hides the stock model until the custom model is ready, so normally no stock frame appears. Preloading is opt-in (`enable_preload.txt`) and off by default to avoid join-time crashes; the first spawn may hitch while a large model loads on demand. Check `vehskin.log` for `AddHook`, `HidePending` and `Apply model` lines when reporting |
+| Game crashes while joining/loading | Update to the current `vehskin.asi`. Older builds could crash inside GTA's `CPed::ProcessEntityCollision` from stale cached models or the optional full preload. Current builds CRC-verify every cached file, atomically replace bad files, and disable preloading by default. If it still crashes, send `vehskin.log` and `cvs_crash.log`; also test with other vehicle/PreRender mods disabled |
 | Download overlay appears during the loading screen, or login dialog never appears | Ensure `CVS_StartPlayerDownload(playerid)` is called at the top of `OnPlayerConnect`, `CVS_ClearPlayerDownload(playerid)` is called in `OnPlayerDisconnect`, and your login query starts in `OnPlayerCVSDownloadFinish(playerid)` |
 | `Model ... skipped, file not found in models/` in the server log | The `.dff` or `.txd` is missing, or the folder is not next to the server executable |
 | Custom animations do not play | The `.ifp` is not in `ANP3` format, or its animation names do not match the standard bike animations. Check `vehskin.log` for `ifp ... invalid or not ANP3` |
@@ -668,7 +670,7 @@ A registration is rejected, and a message is written to the server log, when the
 | `cvs.so` fails to load with `wrong ELF class` or `cannot open shared object file` | The plugin is not 32-bit, or the path in `server.cfg` is wrong. Check it with `file dist/cvs.so` and make sure `plugins cvs.so` matches the file name |
 | Plugin fails to load on the server | The server and the DLL must both be 32-bit. Check that `plugins cvs` is present in `server.cfg` and that the plugin was built with `--kill-at` |
 
-The client writes a diagnostic log to `Documents\GTA San Andreas User Files\SAMP\cvs_cache\vehskin.log`. Include it when reporting a problem.
+The client writes a diagnostic log to `Documents\GTA San Andreas User Files\SAMP\cvs_cache\vehskin.log`. It also writes `cvs_crash.log` in the same server cache folder, now including the faulting module + RVA, the last model-load stage and the model/base being processed. Include both files when reporting a problem.
 
 ## Reporting issues
 
